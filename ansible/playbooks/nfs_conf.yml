@@ -1,0 +1,67 @@
+---
+- name: NFS configuration
+  hosts: zvirtNode02
+  become: true
+  vars:
+    disk_name: /dev/sdc
+    shared: /nfs_backup
+    options: "*(rw,anonuid=36,anongid=36)"
+
+  tasks:
+    - name: Ensure nfs-server is started and ensabled
+      ansible.builtin.systemd:
+        state: started
+        name: nfs-server
+        enabled: true
+
+    - name: Create shared directory
+      file:
+        path: "{{ shared }}"
+        state: directory
+
+    - name: Get disk information
+      shell: lsblk -f {{ disk_name }} --json
+      register: disk_info
+
+    - name: Save UUID and fstype
+      ansible.builtin.set_fact:
+        disk: "{{ (disk_info.stdout | from_json).blockdevices[0] }}"
+
+    - name: Print UUID and FSTYPE
+      ansible.builtin.debug:
+        msg: "UUID={{ disk.uuid }}, FS={{ disk.fstype }}"
+
+    - name: Mount data volume
+      ansible.posix.mount:
+        path: "{{ shared }}"
+        src: "UUID={{ disk.uuid }}"
+        fstype: "{{ disk.fstype }}"
+        opts: "defaults,noatime"
+        state: mounted
+
+    - name: Set permissions on mounted shared directory
+      ansible.builtin.file:
+        path: "{{ shared }}"
+        state: directory
+        group: "36"
+        owner: "36"
+        mode: "0775"
+
+    - name: exports
+      ansible.builtin.lineinfile:
+        path: /etc/exports
+        state: present
+        line: "{{ shared }} {{ options }}"
+      notify: Reload NFS exports
+
+    - name: Firewall settings
+      ansible.posix.firewalld:
+        service: nfs
+        state: enabled
+        permanent: true
+        immediate: true
+
+  handlers:
+    - name: Reload NFS exports
+      ansible.builtin.command: exportfs -ra
+      changed_when: true

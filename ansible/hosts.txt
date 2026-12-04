@@ -1,0 +1,9 @@
+
+[zvirt_nodes]
+zvirtNode01 ansible_host=172.16.33.17 
+zvirtNode02 ansible_host=172.16.33.143 
+zvirtNode03 ansible_host=172.16.33.229
+
+[hosted_engines]
+zvirtNodeHE01 ansible_host=172.16.33.79
+zvirtNodeHE02 ansible_host=172.16.33.230

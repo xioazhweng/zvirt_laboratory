@@ -1,0 +1,109 @@
+---
+- name: Configure persistent static IPv4 route
+  hosts: zvirtNodeHE02
+  become: true
+  serial: 1
+  any_errors_fatal: true
+
+  vars:
+    cidr_ext_network: 172.16.33.0/24
+    route_network: 172.16.44.0/24
+    route_gateway: 172.16.33.48
+
+  tasks:
+    - name: Find interfaces with an IPv4 address in the source network
+      ansible.builtin.command:
+        argv:
+          - ip
+          - -o
+          - -4
+          - addr
+          - show
+          - to
+          - "{{ cidr_ext_network }}"
+      register: iface_result
+      changed_when: false
+      check_mode: false
+
+    - name: Collect unique interface names
+      ansible.builtin.set_fact:
+        route_interfaces: >-
+          {{ iface_result.stdout_lines | map('split') | map(attribute=1)
+             | map('regex_replace', '@.*$', '') | unique(case_sensitive=true) | list }}
+
+    - name: Require exactly one matching interface
+      ansible.builtin.assert:
+        that:
+          - route_interfaces | length == 1
+        fail_msg: >-
+          Expected one interface with an IPv4 address in {{ cidr_ext_network }}.
+          Found {{ route_interfaces | join(', ') or 'none' }}.
+
+    - name: Save the selected interface
+      ansible.builtin.set_fact:
+        route_interface: "{{ route_interfaces | first }}"
+
+    - name: Read active NetworkManager profile UUID from the selected device
+      ansible.builtin.command:
+        argv:
+          - nmcli
+          - --get-values
+          - GENERAL.CON-UUID
+          - device
+          - show
+          - "{{ route_interface }}"
+      register: route_profile_uuid
+      changed_when: false
+      check_mode: false
+
+    - name: Require an active NetworkManager profile on the selected device
+      ansible.builtin.assert:
+        that:
+          - >-
+            (route_profile_uuid.stdout | trim) is
+            match('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+        fail_msg: >-
+          NetworkManager did not report an active profile UUID for {{ route_interface }}.
+
+    - name: Save route in NetworkManager connection profile
+      ansible.builtin.command:
+        argv:
+          - nmcli
+          - connection
+          - modify
+          - uuid
+          - "{{ route_profile_uuid.stdout | trim }}"
+          - +ipv4.routes
+          - "{{ route_network }} {{ route_gateway }}"
+
+    - name: Apply profile to active interface
+      ansible.builtin.command:
+        argv:
+          - nmcli
+          - device
+          - reapply
+          - "{{ route_interface }}"
+
+    - name: Read installed route on the selected interface
+      ansible.builtin.command:
+        argv:
+          - ip
+          - -4
+          - route
+          - show
+          - exact
+          - "{{ route_network }}"
+          - dev
+          - "{{ route_interface }}"
+      register: installed_route
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Verify route is active
+      ansible.builtin.assert:
+        that:
+          - >-
+            installed_route.stdout is search('(^| )via ' ~ (route_gateway | regex_escape) ~ '( |$)')
+        fail_msg: "Saved route was not found on the {{ route_interface }} interface."
+        success_msg: "{{ installed_route.stdout }}"
+      when: not ansible_check_mode
