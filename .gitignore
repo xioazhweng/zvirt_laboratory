@@ -1,0 +1,10 @@
+*terraform.tfstate*
+.terraform/
+.terraform.tfstate.lock.info
+*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log
+
+# macOS
+.DS_Store
